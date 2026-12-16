@@ -25,18 +25,36 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+        uses: android-actions/setup-android@v3
 
-      - name: Setup Gradle and Cache
+      - name: Install Android Packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME" -type f -name sdkmanager | head -n 1)
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Extract Project ZIP
         run: |
-          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+          ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: Project ZIP not found!"
@@ -46,15 +64,18 @@ jobs:
           mkdir -p project
           unzip -q "$ZIP_FILE" -d project
 
-          PROJECT_DIR=$(find project -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -print -quit | xargs -r dirname)
+          PROJECT_DIR=$(find project -type f \( \
+            -name "settings.gradle" -o \
+            -name "settings.gradle.kts" \
+          \) -print -quit | xargs -r dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Gradle settings file not found!"
+            echo "ERROR: Gradle settings file not found in ZIP!"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Build APK with Retry
         run: |
@@ -62,18 +83,21 @@ jobs:
           do
             echo "Build attempt $attempt of 4"
 
-            if gradle -p "$PROJECT_DIR" assembleDebug --no-daemon; then
+            if gradle -p "$PROJECT_DIR" assembleDebug \
+              --no-daemon \
+              --max-workers=2 \
+              --stacktrace; then
               echo "BUILD SUCCESSFUL!"
               exit 0
             fi
 
             if [ "$attempt" -lt 4 ]; then
-              echo "Build failed. Waiting 45 seconds before retry..."
-              sleep 45
+              echo "Waiting before retry..."
+              sleep 60
             fi
           done
 
-          echo "All build attempts failed."
+          echo "All build attempts failed!"
           exit 1
 
       - name: Upload APK
