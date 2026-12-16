@@ -24,40 +24,37 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android Packages
+      - name: Install Android SDK
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
 
           if [ ! -f "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_HOME" -type f -name sdkmanager | head -n 1)
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
           fi
 
-          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+          if [ ! -f "$SDKMANAGER" ]; then
+            echo "ERROR: SDK Manager not found"
             exit 1
           fi
 
-          yes | "$SDKMANAGER" --licenses || true
+          yes | "$SDKMANAGER" --licenses
 
           "$SDKMANAGER" --install \
+            "platform-tools" \
             "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "platform-tools"
+            "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract Project ZIP
+      - name: Extract Android Project
         run: |
           ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found!"
+            echo "ERROR: ZIP file not found"
             exit 1
           fi
 
@@ -70,35 +67,19 @@ jobs:
           \) -print -quit | xargs -r dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Gradle settings file not found in ZIP!"
+            echo "ERROR: settings.gradle not found"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project directory: $PROJECT_DIR"
+          echo "Found project: $PROJECT_DIR"
 
-      - name: Build APK with Retry
+      - name: Build Debug APK
         run: |
-          for attempt in 1 2 3 4
-          do
-            echo "Build attempt $attempt of 4"
-
-            if gradle -p "$PROJECT_DIR" assembleDebug \
-              --no-daemon \
-              --max-workers=2 \
-              --stacktrace; then
-              echo "BUILD SUCCESSFUL!"
-              exit 0
-            fi
-
-            if [ "$attempt" -lt 4 ]; then
-              echo "Waiting before retry..."
-              sleep 60
-            fi
-          done
-
-          echo "All build attempts failed!"
-          exit 1
+          gradle -p "$PROJECT_DIR" assembleDebug \
+            --no-daemon \
+            --max-workers=2 \
+            --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
