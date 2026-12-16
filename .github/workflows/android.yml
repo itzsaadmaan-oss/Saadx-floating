@@ -1,17 +1,21 @@
 
-name: Build Saadx APK
+name: Build Saadx Floating APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -20,29 +24,57 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Project ZIP
-        run: |
-          mkdir project
-          unzip -o saadxfloating.zip -d project
-          find project -type f \( -name settings.gradle -o -name settings.gradle.kts \)
-
       - name: Setup Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          yes | sdkmanager --licenses || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Setup Gradle
+      - name: Setup Gradle and Cache
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Extract Project ZIP
         run: |
-          PROJECT_DIR=$(dirname "$(find project -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)")
-          echo "Project directory: $PROJECT_DIR"
-          test -n "$PROJECT_DIR"
-          gradle -p "$PROJECT_DIR" assembleDebug
+          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found!"
+            exit 1
+          fi
+
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
+
+          PROJECT_DIR=$(find project -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -print -quit | xargs -r dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Gradle settings file not found!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Build APK with Retry
+        run: |
+          for attempt in 1 2 3 4
+          do
+            echo "Build attempt $attempt of 4"
+
+            if gradle -p "$PROJECT_DIR" assembleDebug --no-daemon; then
+              echo "BUILD SUCCESSFUL!"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 4 ]; then
+              echo "Build failed. Waiting 45 seconds before retry..."
+              sleep 45
+            fi
+          done
+
+          echo "All build attempts failed."
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
